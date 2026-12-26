@@ -29,27 +29,31 @@ def require(ok):
         raise ValueError("invalid calendar")
 
 
-def fetch(key, year, month):
+def fetch(key, year, month, session=None):
     for attempt in range(3):
         time.sleep((0.6, 3, 9)[attempt])
         try:
-            return fetch_once(key, year, month)
+            return fetch_once(key, year, month, session)
         except (TimeoutError, ConnectionError, http.client.IncompleteRead):
             if attempt == 2:
                 raise
 
 
-def fetch_once(key, year, month):
-    conn = http.client.HTTPSConnection("apis.data.go.kr", timeout=10)
+def fetch_once(key, year, month, session=None):
+    conn = session if session is not None else http.client.HTTPSConnection("apis.data.go.kr", timeout=10)
+    reuse = False
     try:
         args = urlencode(dict(ServiceKey=key, solYear=year, solMonth=f"{month:02}",
                               pageNo=1, numOfRows=100))
         conn.request("GET", "/B090041/openapi/service/SpcdeInfoService/getRestDeInfo?" + args)
         r = conn.getresponse()
         require(r.status == 200)
-        return r.read(65537)
+        body = r.read(65537)
+        reuse = session is not None and r.isclosed() and not r.will_close
+        return body
     finally:
-        conn.close()
+        if not reuse:
+            conn.close()
 
 
 def month_rows(raw, year, month):
@@ -189,7 +193,12 @@ def main():
     if not key or not key.isascii() or not key.isprintable() or "%" in key or " " in key:
         sys.exit("Missing or invalid decoded service credential.")
     try:
-        refresh(ROOT, dt.datetime.now(ZoneInfo("Asia/Seoul")).date(), lambda y,m: fetch(key,y,m))
+        session = http.client.HTTPSConnection("apis.data.go.kr", timeout=10)
+        try:
+            refresh(ROOT, dt.datetime.now(ZoneInfo("Asia/Seoul")).date(),
+                    lambda y,m: fetch(key,y,m,session))
+        finally:
+            session.close()
     except Exception as exc:
         # Only code locations and loop counters. Never expose transport or response text.
         trace = exc.__traceback__
@@ -204,7 +213,10 @@ def main():
                     if type(counter) is int and (1 <= counter <= 12 or 2026 <= counter <= 2099):
                         points.append(str(counter))
             trace = trace.tb_next
-        print("Calendar check " + "-".join(points))
+        category = ("timeout" if isinstance(exc, TimeoutError) else
+                    "transport" if isinstance(exc, OSError) else
+                    "validation")
+        print("Calendar check " + "-".join(points) + " " + category)
         sys.exit("Collection or validation failed. No publication. Review official holiday data.")
     print("Both years verified.")
 
