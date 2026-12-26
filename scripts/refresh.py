@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import sys
+import time
 from urllib.parse import urlencode
 import xml.etree.ElementTree as ET
 from zoneinfo import ZoneInfo
@@ -29,6 +30,16 @@ def require(ok):
 
 
 def fetch(key, year, month):
+    for attempt in range(3):
+        time.sleep((0.6, 3, 9)[attempt])
+        try:
+            return fetch_once(key, year, month)
+        except (TimeoutError, ConnectionError, http.client.IncompleteRead):
+            if attempt == 2:
+                raise
+
+
+def fetch_once(key, year, month):
     conn = http.client.HTTPSConnection("apis.data.go.kr", timeout=10)
     try:
         args = urlencode(dict(ServiceKey=key, solYear=year, solMonth=f"{month:02}",
@@ -186,7 +197,7 @@ def main():
         while trace:
             frame = trace.tb_frame
             if frame.f_globals is globals() and frame.f_code.co_name in {
-                    "fetch", "annual", "month_rows", "refresh", "existing"}:
+                    "fetch", "fetch_once", "annual", "month_rows", "refresh", "existing"}:
                 points.append(str(trace.tb_lineno))
                 for k in ("year", "month", "m"):
                     counter = frame.f_locals.get(k)
