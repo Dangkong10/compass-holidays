@@ -179,7 +179,21 @@ def main():
         sys.exit("Missing or invalid decoded service credential.")
     try:
         refresh(ROOT, dt.datetime.now(ZoneInfo("Asia/Seoul")).date(), lambda y,m: fetch(key,y,m))
-    except Exception:
+    except Exception as exc:
+        # Only code locations and loop counters. Never expose transport or response text.
+        trace = exc.__traceback__
+        points = []
+        while trace:
+            frame = trace.tb_frame
+            if frame.f_globals is globals() and frame.f_code.co_name in {
+                    "fetch", "annual", "month_rows", "refresh", "existing"}:
+                points.append(str(trace.tb_lineno))
+                for k in ("year", "month", "m"):
+                    counter = frame.f_locals.get(k)
+                    if type(counter) is int and (1 <= counter <= 12 or 2026 <= counter <= 2099):
+                        points.append(str(counter))
+            trace = trace.tb_next
+        print("Calendar check " + "-".join(points))
         sys.exit("Collection or validation failed. No publication. Review official holiday data.")
     print("Both years verified.")
 
